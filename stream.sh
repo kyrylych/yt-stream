@@ -67,7 +67,6 @@ else
   shuf "$BIG_LIST" > "$PLAYLIST"
 fi
 
-# Якщо увімкнено тестовий режим — скорочуємо музичний блок до 30 сек для швидкої перевірки
 if [ "$TEST_MODE" = "true" ]; then
   DURATION="30"
   RE_FLAG=""
@@ -114,3 +113,4 @@ else
     -b:v 250k -maxrate 250k -bufsize 500k -g 2 \
     -acodec aac -b:a 160k -ar 44100 \
     -f "$OUT_FORMAT" "$OUT_TARGET"
+fi
