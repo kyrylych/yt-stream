@@ -2,6 +2,12 @@ name: YouTube Autonomous Stream
 
 on:
   workflow_dispatch:
+    inputs:
+      test_mode:
+        description: 'Тестовий запис у файл (без YouTube, 30 сек музики + джинґли)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   stream:
@@ -15,7 +21,16 @@ jobs:
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: Run 2-hour stream
+      - name: Run stream or test record
         env:
           STREAM_KEY: ${{ secrets.YOUTUBE_KEY }}
+          TEST_MODE: ${{ inputs.test_mode }}
         run: ./stream.sh
+
+      - name: Upload test recording
+        if: ${{ inputs.test_mode == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-broadcast
+          path: test_show.mp4
+          retention-days: 1
