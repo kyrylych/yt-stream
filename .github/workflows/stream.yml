@@ -16,7 +16,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -25,11 +25,13 @@ jobs:
         env:
           STREAM_KEY: ${{ secrets.YOUTUBE_KEY }}
           TEST_MODE: ${{ inputs.test_mode }}
-        run: ./stream.sh
+        run: |
+          sed -i 's/\r$//' stream.sh
+          sh ./stream.sh
 
       - name: Upload test recording
         if: ${{ inputs.test_mode == true }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: test-broadcast
           path: test_show.mp4
