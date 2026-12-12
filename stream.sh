@@ -1,5 +1,6 @@
 #!/bin/sh
 KEY="${STREAM_KEY:-}"
+TEST_MODE="${TEST_MODE:-false}"
 DURATION="7200"
 FADE_DUR="5"
 MAX_SIZE_MB="15"
@@ -13,7 +14,7 @@ if pgrep -x "ffmpeg" > /dev/null; then
   exit 0
 fi
 
-if [ -z "$KEY" ]; then
+if [ "$TEST_MODE" != "true" ] && [ -z "$KEY" ]; then
   echo "ПОМИЛКА: Не передано ключ YouTube!"
   exit 1
 fi
@@ -32,7 +33,6 @@ rm -f "$SMALL_LIST" "$BIG_LIST" "$SMALL_POOL" "$PLAYLIST"
 ABS_MUSIC_DIR=$(cd "$MUSIC_DIR" 2>/dev/null && pwd)
 LIMIT_BYTES=$((MAX_SIZE_MB * 1024 * 1024))
 
-# Розділяємо файли на звичайні (<= 15 МБ) та великі (> 15 МБ)
 for f in "$ABS_MUSIC_DIR"/*.mp3 "$ABS_MUSIC_DIR"/*.MP3; do
   [ -e "$f" ] || continue
   FILE_SIZE=$(wc -c < "$f")
@@ -48,14 +48,12 @@ if [ ! -s "$SMALL_LIST" ] && [ ! -s "$BIG_LIST" ]; then
   exit 1
 fi
 
-# Формуємо пул звичайних треків із запасом на >2 години
 if [ -s "$SMALL_LIST" ]; then
   for i in 1 2 3 4 5; do
     shuf "$SMALL_LIST" >> "$SMALL_POOL"
   done
 
   if [ -s "$BIG_LIST" ]; then
-    # Вибираємо випадкову позицію між 4-м та 12-м треком (приблизно 15-45 хвилина ефіру)
     POS=$(shuf -i 4-12 -n 1)
     BIG_TRACK=$(shuf "$BIG_LIST" | head -n 1)
 
@@ -66,11 +64,21 @@ if [ -s "$SMALL_LIST" ]; then
     cp "$SMALL_POOL" "$PLAYLIST"
   fi
 else
-  # Резервний варіант, якщо в папці лише великі файли
   shuf "$BIG_LIST" > "$PLAYLIST"
 fi
 
-URL="rtmp://a.rtmp.youtube.com/live2/$KEY"
+# Якщо увімкнено тестовий режим — скорочуємо музичний блок до 30 сек для швидкої перевірки
+if [ "$TEST_MODE" = "true" ]; then
+  DURATION="30"
+  RE_FLAG=""
+  OUT_TARGET="test_show.mp4"
+  OUT_FORMAT="mp4"
+else
+  RE_FLAG="-re"
+  OUT_TARGET="rtmp://a.rtmp.youtube.com/live2/$KEY"
+  OUT_FORMAT="flv"
+fi
+
 FADE_START=$((DURATION - FADE_DUR))
 
 AUDIO_FILTER="[1:a]aresample=44100,aformat=channel_layouts=stereo[jin]; \
@@ -80,10 +88,10 @@ AUDIO_FILTER="[1:a]aresample=44100,aformat=channel_layouts=stereo[jin]; \
 
 if [ -f "$COVER" ]; then
   ffmpeg -hide_banner -loglevel error -threads 2 \
-    -re -loop 1 -r 1 -i "$COVER" \
-    -re -i "$JINGLE_IN" \
-    -re -f concat -safe 0 -i "$PLAYLIST" \
-    -re -i "$JINGLE_OUT" \
+    $RE_FLAG -loop 1 -r 1 -i "$COVER" \
+    $RE_FLAG -i "$JINGLE_IN" \
+    $RE_FLAG -f concat -safe 0 -i "$PLAYLIST" \
+    $RE_FLAG -i "$JINGLE_OUT" \
     -filter_complex "$AUDIO_FILTER" \
     -map 0:v -map "[outa]" \
     -shortest \
@@ -91,13 +99,13 @@ if [ -f "$COVER" ]; then
     -vcodec libx264 -preset ultrafast -tune stillimage \
     -b:v 250k -maxrate 250k -bufsize 500k -g 2 \
     -acodec aac -b:a 160k -ar 44100 \
-    -f flv "$URL"
+    -f "$OUT_FORMAT" "$OUT_TARGET"
 else
   ffmpeg -hide_banner -loglevel error -threads 2 \
-    -f lavfi -re -i color=c=black:s=640x360:r=1 \
-    -re -i "$JINGLE_IN" \
-    -re -f concat -safe 0 -i "$PLAYLIST" \
-    -re -i "$JINGLE_OUT" \
+    -f lavfi $RE_FLAG -i color=c=black:s=640x360:r=1 \
+    $RE_FLAG -i "$JINGLE_IN" \
+    $RE_FLAG -f concat -safe 0 -i "$PLAYLIST" \
+    $RE_FLAG -i "$JINGLE_OUT" \
     -filter_complex "$AUDIO_FILTER" \
     -map 0:v -map "[outa]" \
     -shortest \
@@ -105,5 +113,4 @@ else
     -vcodec libx264 -preset ultrafast -tune stillimage \
     -b:v 250k -maxrate 250k -bufsize 500k -g 2 \
     -acodec aac -b:a 160k -ar 44100 \
-    -f flv "$URL"
-fi
+    -f "$OUT_FORMAT" "$OUT_TARGET"
