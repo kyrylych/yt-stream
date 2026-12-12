@@ -39,17 +39,16 @@ fi
 shuf "$RAW_LIST" > "$PLAYLIST"
 URL="rtmp://a.rtmp.youtube.com/live2/$KEY"
 
-# Визначаємо тривалість jingle_out.mp3 та момент початку 5-секундного затухання
-JOUT_LEN=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$JINGLE_OUT")
-FADE_START=$(awk -v len="$JOUT_LEN" -v fade="$FADE_DUR" 'BEGIN { s = len - fade; print (s > 0 ? s : 0) }')
+# Момент початку 5-секундного стишення музики перед фінальним джинглом (7200 - 5 = 7195 сек)
+FADE_START=$((DURATION - FADE_DUR))
 
 # Аудіофільтр:
 # [1:a] - jingle_in без змін
-# [2:a] - музика рівно 7200 секунд без затухання
-# [3:a] - jingle_out із плавним затуханням на останніх 5 секундах
+# [2:a] - музика 7200 секунд із 5-секундним затуханням наприкінці
+# [3:a] - jingle_out без затухання
 AUDIO_FILTER="[1:a]aresample=44100,aformat=channel_layouts=stereo[jin]; \
-[2:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:${DURATION},asetpts=PTS-STARTPTS[mus]; \
-[3:a]aresample=44100,aformat=channel_layouts=stereo,afade=t=out:st=${FADE_START}:d=${FADE_DUR}[jout]; \
+[2:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:${DURATION},asetpts=PTS-STARTPTS,afade=t=out:st=${FADE_START}:d=${FADE_DUR}[mus]; \
+[3:a]aresample=44100,aformat=channel_layouts=stereo[jout]; \
 [jin][mus][jout]concat=n=3:v=0:a=1[outa]"
 
 if [ -f "$COVER" ]; then
