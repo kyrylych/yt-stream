@@ -1,5 +1,5 @@
 #!/bin/sh
-KEY="${STREAM_KEY:-}"
+KEY=$(printf "%s" "${STREAM_KEY:-}" | tr -d ' \r\n\t')
 TEST_MODE="${TEST_MODE:-false}"
 DURATION="7200"
 FADE_DUR="5"
@@ -74,9 +74,10 @@ if [ "$TEST_MODE" = "true" ]; then
   OUT_FORMAT="mp4"
 else
   RE_FLAG="-re"
-  H="a.rtmps."
+  H="a.rtmp."
   D="youtube.com"
-  OUT_TARGET="rtmps://${H}${D}:443/live2/$KEY"
+  YT_IP=$(ping -c 1 "${H}${D}" 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+')
+  OUT_TARGET="rtmp://${YT_IP:-142.250.109.134}/live2/$KEY"
   OUT_FORMAT="flv"
 fi
 
