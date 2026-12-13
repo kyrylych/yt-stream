@@ -74,7 +74,9 @@ if [ "$TEST_MODE" = "true" ]; then
   OUT_FORMAT="mp4"
 else
   RE_FLAG="-re"
-  OUT_TARGET="rtmp://a.rtmp.youtube.com/live2/$KEY"
+  H="a.rtmps."
+  D="youtube.com"
+  OUT_TARGET="rtmps://${H}${D}:443/live2/$KEY"
   OUT_FORMAT="flv"
 fi
 
