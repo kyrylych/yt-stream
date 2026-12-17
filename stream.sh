@@ -35,6 +35,7 @@ LIMIT_BYTES=$((MAX_SIZE_MB * 1024 * 1024))
 
 for f in "$ABS_MUSIC_DIR"/*.mp3 "$ABS_MUSIC_DIR"/*.MP3; do
   [ -e "$f" ] || continue
+  ffprobe -v error -select_streams a:0 -show_entries stream=codec_name "$f" >/dev/null 2>&1 || continue
   FILE_SIZE=$(wc -c < "$f")
   if [ "$FILE_SIZE" -gt "$LIMIT_BYTES" ]; then
     printf "file '%s'\n" "$f" >> "$BIG_LIST"
@@ -90,8 +91,8 @@ FMT="$OUT_FORMAT"
 DEST="$OUT_TARGET"
 
 FADE_AT=$((LIMIT_SEC - FADE_LEN))
-ffmpeg -hide_banner -loglevel error -threads 2 \
-  $RATE_OPT -loop 1 -r 1 -i "$BG_PIC" -f concat -safe 0 -i "$LIST_FILE" \
+ffmpeg -hide_banner -loglevel warning -threads 2 \
+  $RATE_OPT -loop 1 -r 1 -i "$BG_PIC" -f concat -safe 0 -stream_loop -1 -i "$LIST_FILE" \
   -t "$LIMIT_SEC" -vf "scale=640:360,format=yuv420p" \
   -af "aresample=44100,aformat=channel_layouts=stereo,afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
   -c:v libx264 -preset ultrafast -tune stillimage -b:v 250k -maxrate 250k -bufsize 500k -g 2 -c:a aac -b:a 160k -ar 44100 -f "$FMT" "$DEST"
