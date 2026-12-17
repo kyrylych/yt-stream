@@ -48,15 +48,6 @@ if [ ! -s "$SMALL_LIST" ] && [ ! -s "$BIG_LIST" ]; then
   exit 1
 fi
 
-if [ -s "$SMALL_LIST" ]; then
-  for i in 1 2 3 4 5; do
-    shuf "$SMALL_LIST" >> "$SMALL_POOL"
-  done
-
-  if [ -s "$BIG_LIST" ]; then
-    POS=$(shuf -i 4-12 -n 1)
-    BIG_TRACK=$(shuf "$BIG_LIST" | head -n 1)
-
 printf "file '/tmp/jingle_norm.mp3'\n" > "$PLAYLIST"
 
 if [ -s "$SMALL_LIST" ]; then
@@ -104,4 +95,3 @@ ffmpeg -hide_banner -loglevel error -threads 2 \
   -t "$LIMIT_SEC" -vf "scale=640:360,format=yuv420p" \
   -af "aresample=44100,aformat=channel_layouts=stereo,afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
   -c:v libx264 -preset ultrafast -tune stillimage -b:v 250k -maxrate 250k -bufsize 500k -g 2 -c:a aac -b:a 160k -ar 44100 -f "$FMT" "$DEST"
-fi
