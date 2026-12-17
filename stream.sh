@@ -19,7 +19,7 @@ if [ "$TEST_MODE" != "true" ] && [ -z "$KEY" ]; then
   exit 1
 fi
 
-if [ ! -f "$JINGLE_IN" ] || [ ! -f "$JINGLE_OUT" ]; then
+if [ ! -f "$JINGLE_IN" ]; then
   echo "ПОМИЛКА: Не знайдено $JINGLE_IN або $JINGLE_OUT у корені!"
   exit 1
 fi
@@ -29,7 +29,7 @@ BIG_LIST="/tmp/radio_big.txt"
 SMALL_POOL="/tmp/radio_small_pool.txt"
 PLAYLIST="/tmp/radio_playlist.txt"
 rm -f "$SMALL_LIST" "$BIG_LIST" "$SMALL_POOL" "$PLAYLIST"
-
+ffmpeg -y -v error -i "$JINGLE_IN" -ar 44100 -ac 2 -b:a 160k /tmp/jingle_norm.mp3
 ABS_MUSIC_DIR=$(cd "$MUSIC_DIR" 2>/dev/null && pwd)
 LIMIT_BYTES=$((MAX_SIZE_MB * 1024 * 1024))
 
@@ -57,14 +57,23 @@ if [ -s "$SMALL_LIST" ]; then
     POS=$(shuf -i 4-12 -n 1)
     BIG_TRACK=$(shuf "$BIG_LIST" | head -n 1)
 
-    head -n "$POS" "$SMALL_POOL" > "$PLAYLIST"
+printf "file '/tmp/jingle_norm.mp3'\n" > "$PLAYLIST"
+
+if [ -s "$SMALL_LIST" ]; then
+  for i in 1 2 3 4 5; do
+    shuf "$SMALL_LIST" >> "$SMALL_POOL"
+  done
+  if [ -s "$BIG_LIST" ]; then
+    POS=$(shuf -i 4-12 -n 1)
+    BIG_TRACK=$(shuf "$BIG_LIST" | head -n 1)
+    head -n "$POS" "$SMALL_POOL" >> "$PLAYLIST"
     printf "%s\n" "$BIG_TRACK" >> "$PLAYLIST"
     tail -n +"$((POS + 1))" "$SMALL_POOL" >> "$PLAYLIST"
   else
-    cp "$SMALL_POOL" "$PLAYLIST"
+    cat "$SMALL_POOL" >> "$PLAYLIST"
   fi
 else
-  shuf "$BIG_LIST" > "$PLAYLIST"
+  shuf "$BIG_LIST" >> "$PLAYLIST"
 fi
 
 if [ "$TEST_MODE" = "true" ]; then
@@ -81,39 +90,17 @@ else
   OUT_FORMAT="flv"
 fi
 
-FADE_START=$((DURATION - FADE_DUR))
+LIMIT_SEC="$DURATION"
+FADE_LEN="$FADE_DUR"
+RATE_OPT="$RE_FLAG"
+BG_PIC="$COVER"
+LIST_FILE="$PLAYLIST"
+FMT="$OUT_FORMAT"
+DEST="$OUT_TARGET"
 
-AUDIO_FILTER="[1:a]aresample=44100,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[jin]; \
-[2:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:${DURATION},asetpts=PTS-STARTPTS,afade=t=out:st=${FADE_START}:d=${FADE_DUR}[mus]; \
-[3:a]aresample=44100,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[jout]; \
-[jin][mus][jout]concat=n=3:v=0:a=1[outa]"
-
-if [ -f "$COVER" ]; then
-  ffmpeg -hide_banner -loglevel error -threads 2 \
-    $RE_FLAG -loop 1 -r 1 -i "$COVER" \
-    -vn -i "$JINGLE_IN" \
-    -vn -f concat -safe 0 -i "$PLAYLIST" \
-    -vn -i "$JINGLE_OUT" \
-    -filter_complex "$AUDIO_FILTER" \
-    -map 0:v -map "[outa]" \
-    -shortest \
-    -vf "scale=640:360,format=yuv420p" \
-    -vcodec libx264 -preset ultrafast -tune stillimage \
-    -b:v 250k -maxrate 250k -bufsize 500k -g 2 \
-    -acodec aac -b:a 160k -ar 44100 \
-    -f "$OUT_FORMAT" "$OUT_TARGET"
-else
-  ffmpeg -hide_banner -loglevel error -threads 2 \
-    -f lavfi $RE_FLAG -i color=c=black:s=640x360:r=1 \
-    -vn -i "$JINGLE_IN" \
-    -vn -f concat -safe 0 -i "$PLAYLIST" \
-    -vn -i "$JINGLE_OUT" \
-    -filter_complex "$AUDIO_FILTER" \
-    -map 0:v -map "[outa]" \
-    -shortest \
-    -pix_fmt yuv420p \
-    -vcodec libx264 -preset ultrafast -tune stillimage \
-    -b:v 250k -maxrate 250k -bufsize 500k -g 2 \
-    -acodec aac -b:a 160k -ar 44100 \
-    -f "$OUT_FORMAT" "$OUT_TARGET"
-fi
+FADE_AT=$((LIMIT_SEC - FADE_LEN))
+ffmpeg -hide_banner -loglevel error -threads 2 \
+  $RATE_OPT -loop 1 -r 1 -i "$BG_PIC" -f concat -safe 0 -i "$LIST_FILE" \
+  -t "$LIMIT_SEC" -vf "scale=640:360,format=yuv420p" \
+  -af "aresample=44100,aformat=channel_layouts=stereo,afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
+  -c:v libx264 -preset ultrafast -tune stillimage -b:v 250k -maxrate 250k -bufsize 500k -g 2 -c:a aac -b:a 160k -ar 44100 -f "$FMT" "$DEST"
