@@ -104,3 +104,4 @@ ffmpeg -hide_banner -loglevel error -threads 2 \
   -t "$LIMIT_SEC" -vf "scale=640:360,format=yuv420p" \
   -af "aresample=44100,aformat=channel_layouts=stereo,afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
   -c:v libx264 -preset ultrafast -tune stillimage -b:v 250k -maxrate 250k -bufsize 500k -g 2 -c:a aac -b:a 160k -ar 44100 -f "$FMT" "$DEST"
+fi
