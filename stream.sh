@@ -83,17 +83,17 @@ fi
 
 FADE_START=$((DURATION - FADE_DUR))
 
-AUDIO_FILTER="[1:a]aresample=44100,aformat=channel_layouts=stereo[jin]; \
+AUDIO_FILTER="[1:a]aresample=44100,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[jin]; \
 [2:a]aresample=44100,aformat=channel_layouts=stereo,atrim=0:${DURATION},asetpts=PTS-STARTPTS,afade=t=out:st=${FADE_START}:d=${FADE_DUR}[mus]; \
-[3:a]aresample=44100,aformat=channel_layouts=stereo[jout]; \
+[3:a]aresample=44100,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[jout]; \
 [jin][mus][jout]concat=n=3:v=0:a=1[outa]"
 
 if [ -f "$COVER" ]; then
   ffmpeg -hide_banner -loglevel error -threads 2 \
     $RE_FLAG -loop 1 -r 1 -i "$COVER" \
-    $RE_FLAG -i "$JINGLE_IN" \
-    $RE_FLAG -f concat -safe 0 -i "$PLAYLIST" \
-    $RE_FLAG -i "$JINGLE_OUT" \
+    -vn -i "$JINGLE_IN" \
+    -vn -f concat -safe 0 -i "$PLAYLIST" \
+    -vn -i "$JINGLE_OUT" \
     -filter_complex "$AUDIO_FILTER" \
     -map 0:v -map "[outa]" \
     -shortest \
@@ -105,9 +105,9 @@ if [ -f "$COVER" ]; then
 else
   ffmpeg -hide_banner -loglevel error -threads 2 \
     -f lavfi $RE_FLAG -i color=c=black:s=640x360:r=1 \
-    $RE_FLAG -i "$JINGLE_IN" \
-    $RE_FLAG -f concat -safe 0 -i "$PLAYLIST" \
-    $RE_FLAG -i "$JINGLE_OUT" \
+    -vn -i "$JINGLE_IN" \
+    -vn -f concat -safe 0 -i "$PLAYLIST" \
+    -vn -i "$JINGLE_OUT" \
     -filter_complex "$AUDIO_FILTER" \
     -map 0:v -map "[outa]" \
     -shortest \
