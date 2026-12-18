@@ -9,6 +9,10 @@ on:
         default: true
         type: boolean
 
+concurrency:
+  group: youtube-radio-247
+  cancel-in-progress: true
+
 jobs:
   stream_247:
     runs-on: ubuntu-latest
@@ -23,7 +27,7 @@ jobs:
           fetch-depth: 1
 
       - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo apt-get update && sudo-apt-get install -y ffmpeg
 
       - name: Run 5.5h stream block
         env:
