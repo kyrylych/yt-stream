@@ -125,6 +125,7 @@ if [ ! -s "$BLOCK_AUDIO" ]; then
 fi
 
 echo "4. Запуск ефіру на 5.5 годин (YouTube 24/7)..."
+YT_HOST="a.rtmp.youtube.com"
 ffmpeg -hide_banner -loglevel error -threads 2 \
   -re -loop 1 -r 1 -i "$COVER" \
   -re -stream_loop -1 -i "$BLOCK_AUDIO" \
@@ -134,4 +135,4 @@ ffmpeg -hide_banner -loglevel error -threads 2 \
   -af "afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
   -c:v libx264 -preset ultrafast -tune stillimage -b:v 250k -maxrate 250k -bufsize 500k -g 2 \
   -c:a aac -b:a 160k -ar 44100 \
-  -f flv "rtmp://https://youtube.com"
+  -f flv "rtmp://${YT_HOST}/live2/${STREAM_KEY}"
