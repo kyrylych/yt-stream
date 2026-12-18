@@ -1,0 +1,44 @@
+name: Watchdog (Перевірка 24/7 ефіру)
+
+on:
+  schedule:
+    # Перевірка щогодини на 15-й хвилині
+    - cron: '15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  check_stream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Перевірити, чи активний потік, і перезапустити при збої
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ACTIVE_COUNT=$(gh run list \
+            --repo ${{ github.repository }} \
+            --workflow stream-247.yml \
+            --status in_progress \
+            --json databaseId \
+            --jq 'length')
+
+          QUEUED_COUNT=$(gh run list \
+            --repo ${{ github.repository }} \
+            --workflow stream-247.yml \
+            --status queued \
+            --json databaseId \
+            --jq 'length')
+
+          TOTAL=$((ACTIVE_COUNT + QUEUED_COUNT))
+          echo "Активних або в черзі запусків stream-247: $TOTAL"
+
+          if [ "$TOTAL" -eq 0 ]; then
+            echo "Ефір зупинений! Запускаємо новий 5.5-годинний блок..."
+            gh workflow run stream-247.yml \
+              --repo ${{ github.repository }} \
+              -f auto_continue=true
+          else
+            echo "Ефір працює штатно, втручання не потрібне."
+          fi
