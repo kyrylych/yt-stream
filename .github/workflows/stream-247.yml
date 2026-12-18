@@ -1,0 +1,40 @@
+name: YouTube 24/7 Radio Stream
+
+on:
+  workflow_dispatch:
+    inputs:
+      auto_continue:
+        description: 'Автоматично перезапускати кожні 5.5 год (цілодобовий режим)'
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  stream_247:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      actions: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Run 5.5h stream block
+        env:
+          STREAM_KEY: ${{ secrets.STREAM_KEY_247 }}
+        run: |
+          sed -i 's/\r$//' stream_247.sh
+          sh ./stream_247.sh
+
+      - name: Trigger next 5.5h block (24/7 loop)
+        if: ${{ success() && inputs.auto_continue == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run stream-247.yml --repo ${{ github.repository }} -f auto_continue=true
