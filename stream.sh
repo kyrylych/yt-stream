@@ -92,7 +92,10 @@ DEST="$OUT_TARGET"
 
 FADE_AT=$((LIMIT_SEC - FADE_LEN))
 ffmpeg -hide_banner -loglevel warning -threads 2 \
-  $RATE_OPT -loop 1 -r 1 -i "$BG_PIC" -vn -err_detect ignore_err -f concat -safe 0 -stream_loop -1 -i "$LIST_FILE" \
+  $RATE_OPT -loop 1 -r 1 -i "$BG_PIC" \
+  $RATE_OPT -fflags +genpts -err_detect ignore_err -f concat -safe 0 -stream_loop -1 -i "$LIST_FILE" \
+  -map 0:v -map 1:a \
   -t "$LIMIT_SEC" -vf "scale=640:360,format=yuv420p" \
-  -af "aresample=44100,aformat=channel_layouts=stereo,afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
-  -c:v libx264 -preset ultrafast -tune stillimage -b:v 250k -maxrate 250k -bufsize 500k -g 2 -c:a aac -b:a 160k -ar 44100 -f "$FMT" "$DEST"
+  -af "aresample=async=1:first_pts=0,aformat=sample_rates=44100:channel_layouts=stereo,afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
+  -c:v libx264 -preset ultrafast -tune stillimage -b:v 250k -maxrate 250k -bufsize 500k -g 2 \
+  -c:a aac -b:a 160k -ar 44100 -f "$FMT" "$DEST"
