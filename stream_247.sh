@@ -50,7 +50,7 @@ if [ ! -s "$SMALL_LIST" ] && [ ! -s "$BIG_LIST" ]; then
   exit 1
 fi
 
-# Допоміжна функція: безпечна нормалізація MP3 у WAV (-nostdin блокує конфлікти зі знаком + у назвах)
+# Чисте декодування в WAV 44100 Hz стерео БЕЗ async=1 (прибирає "булькання")
 IDX=0
 add_normalized_track() {
   SRC_FILE="$1"
@@ -58,8 +58,7 @@ add_normalized_track() {
   IDX=$((IDX + 1))
   OUT_FILE="$WORK_DIR/norm/track_${IDX}.wav"
   if ffmpeg -nostdin -y -v error -err_detect ignore_err -i "$SRC_FILE" \
-    -vn -af "aresample=44100:async=1,aformat=channel_layouts=stereo" \
-    -c:a pcm_s16le "$OUT_FILE"; then
+    -vn -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_FILE"; then
     printf "file '%s'\n" "$OUT_FILE" >> "$FINAL_PLAYLIST"
   else
     echo "Пропущено пошкоджений файл: $SRC_FILE"
@@ -124,7 +123,6 @@ while true; do
   NOW_TS=$(date +%s)
   REMAINING=$((END_TS - NOW_TS))
 
-  # Якщо до кінця 5.5-годинного вікна залишилося менше 15 секунд — планово завершуємо сесію
   if [ "$REMAINING" -le 15 ]; then
     echo "Планове завершення 5.5-годинного блоку."
     break
@@ -135,16 +133,17 @@ while true; do
 
   echo "[$(date '+%H:%M:%S')] Підключення до YouTube RTMP (залишилось ${REMAINING} сек)..."
 
+  # Легке відео (-r 5 -g 10 -b:v 400k) + якісне аудіо 192k без навантаження на CPU
   ffmpeg -nostdin -hide_banner -loglevel warning -threads 2 \
-    -loop 1 -framerate 10 -i "$COVER" \
+    -loop 1 -framerate 5 -i "$COVER" \
     -re -stream_loop -1 -i "$BLOCK_AUDIO" \
     -map 0:v -map 1:a \
     -t "$REMAINING" \
     -vf "scale=640:360,format=yuv420p" \
     -af "afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
-    -c:v libx264 -preset ultrafast -tune stillimage -r 10 -g 20 \
-    -b:v 600k -maxrate 600k -bufsize 1200k \
-    -c:a aac -b:a 160k -ar 44100 \
+    -c:v libx264 -preset ultrafast -tune stillimage -r 5 -g 10 \
+    -b:v 400k -maxrate 400k -bufsize 800k \
+    -c:a aac -b:a 192k -ar 44100 \
     -f flv "rtmp://${YT_HOST}/live2/${STREAM_KEY}"
 
   EXIT_CODE=$?
