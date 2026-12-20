@@ -86,13 +86,27 @@ if [ -f "$JINGLE_IN" ]; then
   add_normalized_track "$JINGLE_IN"
 fi
 
+# Вибір великого файлу (>15 МБ) строго по черзі за 5.5-годинними слотами без повторів
+SELECTED_BIG_TRACK=""
+if [ -s "$BIG_LIST" ]; then
+  BIG_SORTED="$WORK_DIR/big_sorted.txt"
+  LC_ALL=C sort "$BIG_LIST" > "$BIG_SORTED"
+  BIG_COUNT=$(wc -l < "$BIG_SORTED")
+  if [ "$BIG_COUNT" -gt 0 ]; then
+    SLOT_NUM=$((SCRIPT_START_TS / TOTAL_RUNNER_SEC))
+    LINE_NUM=$(( (SLOT_NUM % BIG_COUNT) + 1 ))
+    SELECTED_BIG_TRACK=$(sed -n "${LINE_NUM}p" "$BIG_SORTED")
+    echo "Обрано великий файл за чергою ($LINE_NUM з $BIG_COUNT): $(basename "$SELECTED_BIG_TRACK")"
+  fi
+fi
+
 POOL_FILE="$WORK_DIR/pool.txt"
 if [ -s "$SMALL_LIST" ]; then
-  for i in 1 2 3 4 5 6; do
+  for i in 1 2 3 4 5 6 7; do
     shuf "$SMALL_LIST" >> "$POOL_FILE"
   done
 else
-  for i in 1 2 3 4 5 6; do
+  for i in 1 2 3 4 5 6 7; do
     shuf "$BIG_LIST" >> "$POOL_FILE"
   done
 fi
@@ -106,9 +120,8 @@ while IFS= read -r TRACK_PATH; do
   COUNT=$((COUNT + 1))
   add_normalized_track "$TRACK_PATH"
 
-  if [ "$BIG_ADDED" -eq 0 ] && [ "$COUNT" -eq "$BIG_POS" ] && [ -s "$BIG_LIST" ]; then
-    BIG_TRACK=$(shuf "$BIG_LIST" | head -n 1)
-    add_normalized_track "$BIG_TRACK"
+  if [ "$BIG_ADDED" -eq 0 ] && [ "$COUNT" -eq "$BIG_POS" ] && [ -n "$SELECTED_BIG_TRACK" ]; then
+    add_normalized_track "$SELECTED_BIG_TRACK"
     BIG_ADDED=1
   fi
 
@@ -117,7 +130,8 @@ while IFS= read -r TRACK_PATH; do
     add_normalized_track "$RAND_JINGLE"
   fi
 
-  [ "$IDX" -ge 110 ] && break
+  # Збираємо до 130 треків (~5.5 годин), щоб уникнути повтору великого файлу в межах блоку
+  [ "$IDX" -ge 130 ] && break
 done < "$POOL_FILE"
 
 echo "3. Збірка єдиного монолітного WAV-файлу блоку (треків у блоці: $IDX)..."
