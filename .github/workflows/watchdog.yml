@@ -12,26 +12,19 @@ permissions:
 jobs:
   check_stream:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Перевірити, чи активний потік, і перезапустити при збої
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ACTIVE_COUNT=$(gh run list \
+          TOTAL=$(gh run list \
             --repo ${{ github.repository }} \
             --workflow stream-247.yml \
-            --status in_progress \
-            --json databaseId \
-            --jq 'length')
+            --limit 10 \
+            --json status \
+            --jq '[.[] | select(.status == "in_progress" or .status == "queued")] | length')
 
-          QUEUED_COUNT=$(gh run list \
-            --repo ${{ github.repository }} \
-            --workflow stream-247.yml \
-            --status queued \
-            --json databaseId \
-            --jq 'length')
-
-          TOTAL=$((ACTIVE_COUNT + QUEUED_COUNT))
           echo "Активних або в черзі запусків stream-247: $TOTAL"
 
           if [ "$TOTAL" -eq 0 ]; then
@@ -41,4 +34,23 @@ jobs:
               -f auto_continue=true
           else
             echo "Ефір працює штатно, втручання не потрібне."
+          fi
+
+      - name: Очищення старих логів запусків (раз на добу о 03:15 UTC)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CURRENT_HOUR=$(date -u +%H)
+          if [ "$CURRENT_HOUR" = "03" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "Очищення старих завершених логів (залишаємо 30 останніх)..."
+            for WF in "watchdog.yml" "stream-247.yml"; do
+              gh run list \
+                --repo ${{ github.repository }} \
+                --workflow "$WF" \
+                --status completed \
+                --limit 200 \
+                --json databaseId \
+                --jq '.[30:] | .[].databaseId' | xargs -r -n 1 gh run delete --repo ${{ github.repository }} || true
+            done
           fi
