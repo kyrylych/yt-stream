@@ -1,11 +1,14 @@
 #!/bin/sh
 
+# Фіксуємо точний час старту всього скрипту для захисту від 6-годинного ліміту GitHub Actions
+SCRIPT_START_TS=$(date +%s)
+
 MUSIC_DIR="./music"
 COVER="./cover.jpg"
 JINGLE_IN="./jingle_in.mp3"
 
-# Налаштування 5.5-годинного блоку (19800 секунд)
-BLOCK_SEC="19800"
+# Загальний ліміт роботи раннера: 5.5 годин (19800 сек) від моменту старту скрипту
+TOTAL_RUNNER_SEC="19800"
 FADE_LEN="5"
 MAX_SIZE_MB="15"
 LIMIT_BYTES=$((MAX_SIZE_MB * 1024 * 1024))
@@ -52,9 +55,21 @@ fi
 
 # Чисте декодування в WAV 44100 Hz стерео БЕЗ async=1 (прибирає "булькання")
 IDX=0
+DISK_FULL_STOP=0
+
 add_normalized_track() {
+  [ "$DISK_FULL_STOP" -eq 1 ] && return
   SRC_FILE="$1"
   [ -f "$SRC_FILE" ] || return
+
+  # Перевірка вільного місця на диску (залишаємо буфер щонайменше 4.2 ГБ для склейки radio_block.wav)
+  AVAIL_KB=$(df -Pk "$WORK_DIR" | awk 'NR==2 {print $4}')
+  if [ -n "$AVAIL_KB" ] && [ "$AVAIL_KB" -lt 4400000 ]; then
+    echo "УВАГА: Вільного місця менше 4.2 ГБ. Зупиняємо додавання нових треків для безпечної збірки."
+    DISK_FULL_STOP=1
+    return
+  fi
+
   IDX=$((IDX + 1))
   OUT_FILE="$WORK_DIR/norm/track_${IDX}.wav"
   if ffmpeg -nostdin -y -v error -err_detect ignore_err -i "$SRC_FILE" \
@@ -87,6 +102,7 @@ BIG_ADDED=0
 COUNT=0
 
 while IFS= read -r TRACK_PATH; do
+  [ "$DISK_FULL_STOP" -eq 1 ] && break
   COUNT=$((COUNT + 1))
   add_normalized_track "$TRACK_PATH"
 
@@ -104,20 +120,22 @@ while IFS= read -r TRACK_PATH; do
   [ "$IDX" -ge 110 ] && break
 done < "$POOL_FILE"
 
-echo "3. Збірка єдиного монолітного WAV-файлу блоку..."
+echo "3. Збірка єдиного монолітного WAV-файлу блоку (треків у блоці: $IDX)..."
 ffmpeg -nostdin -y -v error -f concat -safe 0 -i "$FINAL_PLAYLIST" -c copy "$BLOCK_AUDIO"
 
-rm -rf "$WORK_DIR/norm"
+# Видаляємо проміжні WAV та вихідні MP3 на раннері, оскільки монолітний WAV вже зібрано
+rm -rf "$WORK_DIR/norm" "$MUSIC_DIR"
 
 if [ ! -s "$BLOCK_AUDIO" ]; then
   echo "ПОМИЛКА: Не вдалося зібрати фінальний аудіофайл блоку!"
   exit 1
 fi
 
-echo "4. Запуск ефіру на 5.5 годин з автоперепідключенням (YouTube 24/7)..."
+PREP_SEC=$(( $(date +%s) - SCRIPT_START_TS ))
+echo "4. Підготовка зайняла ${PREP_SEC} сек. Запуск ефіру з автоперепідключенням (YouTube 24/7)..."
+
 YT_HOST="a.rtmp.youtube.com"
-START_TS=$(date +%s)
-END_TS=$((START_TS + BLOCK_SEC))
+END_TS=$((SCRIPT_START_TS + TOTAL_RUNNER_SEC))
 
 while true; do
   NOW_TS=$(date +%s)
