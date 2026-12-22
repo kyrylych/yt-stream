@@ -42,12 +42,11 @@ BLOCK_AUDIO="$WORK_DIR/radio_block.wav"
 touch "$SMALL_LIST" "$BIG_LIST" "$JINGLES_LIST" "$FINAL_PLAYLIST"
 
 echo "0. Завантаження архіву музики з GitHub Releases..."
-rm -rf "$MUSIC_DIR"
 mkdir -p "$MUSIC_DIR"
 RELEASE_URL="https://${GH_USER:+github.com}/${GH_USER}/${GH_REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_NAME}"
 
 if curl -fL -sS -o "$WORK_DIR/$ARCHIVE_NAME" "$RELEASE_URL"; then
-  unzip -q -j "$WORK_DIR/$ARCHIVE_NAME" -d "$MUSIC_DIR/"
+  unzip -q -o -j "$WORK_DIR/$ARCHIVE_NAME" -d "$MUSIC_DIR/"
   rm -f "$WORK_DIR/$ARCHIVE_NAME"
 else
   echo "ПОМИЛКА: Не вдалося завантажити архів із $RELEASE_URL"
