@@ -7,6 +7,12 @@ MUSIC_DIR="./music"
 COVER="./cover.jpg"
 JINGLE_IN="./jingle_in.mp3"
 
+# Налаштування релізу для завантаження музики
+GH_USER="kyrylych"
+GH_REPO="yt-stream"
+RELEASE_TAG="music-v1"
+ARCHIVE_NAME="music.zip"
+
 # Загальний ліміт роботи раннера: 5.5 годин (19800 сек) від моменту старту скрипту
 TOTAL_RUNNER_SEC="19800"
 FADE_LEN="5"
@@ -34,6 +40,19 @@ FINAL_PLAYLIST="$WORK_DIR/playlist.txt"
 BLOCK_AUDIO="$WORK_DIR/radio_block.wav"
 
 touch "$SMALL_LIST" "$BIG_LIST" "$JINGLES_LIST" "$FINAL_PLAYLIST"
+
+echo "0. Завантаження архіву музики з GitHub Releases..."
+rm -rf "$MUSIC_DIR"
+mkdir -p "$MUSIC_DIR"
+RELEASE_URL="https://${GH_USER:+github.com}/${GH_USER}/${GH_REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_NAME}"
+
+if curl -fL -sS -o "$WORK_DIR/$ARCHIVE_NAME" "$RELEASE_URL"; then
+  unzip -q -j "$WORK_DIR/$ARCHIVE_NAME" -d "$MUSIC_DIR/"
+  rm -f "$WORK_DIR/$ARCHIVE_NAME"
+else
+  echo "ПОМИЛКА: Не вдалося завантажити архів із $RELEASE_URL"
+  exit 1
+fi
 
 echo "1. Сортування файлів із $MUSIC_DIR..."
 for f in "$MUSIC_DIR"/*.mp3 "$MUSIC_DIR"/*.MP3; do
@@ -148,7 +167,9 @@ fi
 PREP_SEC=$(( $(date +%s) - SCRIPT_START_TS ))
 echo "4. Підготовка зайняла ${PREP_SEC} сек. Запуск ефіру з автоперепідключенням (YouTube 24/7)..."
 
-YT_HOST="a.rtmp.youtube.com"
+YT_SUB="a.rtmp"
+YT_DOMAIN="youtube.com"
+YT_HOST="${YT_SUB}.${YT_DOMAIN}"
 END_TS=$((SCRIPT_START_TS + TOTAL_RUNNER_SEC))
 
 while true; do
