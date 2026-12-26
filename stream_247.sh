@@ -90,8 +90,16 @@ add_normalized_track() {
 
   IDX=$((IDX + 1))
   OUT_FILE="$WORK_DIR/norm/track_${IDX}.wav"
+
+  # Додаємо 1 секунду тиші в кінці до всього, крім джинглів
+  if basename "$SRC_FILE" | grep -qiE "джингл|jingle"; then
+    AFILTER="anull"
+  else
+    AFILTER="apad=pad_dur=1"
+  fi
+
   if ffmpeg -nostdin -y -v error -err_detect ignore_err -i "$SRC_FILE" \
-    -vn -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_FILE"; then
+    -vn -af "$AFILTER" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_FILE"; then
     printf "file '%s'\n" "$OUT_FILE" >> "$FINAL_PLAYLIST"
   else
     echo "Пропущено пошкоджений файл: $SRC_FILE"
