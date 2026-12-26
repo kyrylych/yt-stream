@@ -1,44 +1,38 @@
-name: YouTube 24/7 Radio Stream
+name: 24/7 Christian Radio Stream
 
 on:
   workflow_dispatch:
     inputs:
-      auto_continue:
-        description: 'Автоматично перезапускати кожні 5.5 год (цілодобовий режим)'
+      target_start:
+        description: 'Unix timestamp для синхронного старту ефіру (0 = старт одразу)'
         required: false
-        default: true
-        type: boolean
+        default: '0'
 
-concurrency:
-  group: youtube-radio-247
-  cancel-in-progress: false
+# Дозволяємо workflow запускати наступну копію самого себе через gh workflow run
+permissions:
+  contents: read
+  actions: write
 
 jobs:
-  stream_247:
+  stream:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
-    permissions:
-      actions: write
+    # Ліміт 6 годин (360 хв) — стандарт для GitHub Actions, сесія триває 5.5 год (330 хв)
+    timeout-minutes: 360
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
+        uses: actions/checkout@v4
 
-      - name: Check FFmpeg
-        run: command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-
-      - name: Run 5.5h stream block
-        env:
-          STREAM_KEY: ${{ secrets.STREAM_KEY_247 }}
+      - name: Install FFmpeg
         run: |
-          sed -i 's/\r$//' stream_247.sh
-          sh ./stream_247.sh
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg unzip
 
-      - name: Trigger next 5.5h block (24/7 loop)
-        if: ${{ success() && inputs.auto_continue == true }}
+      - name: Run 24/7 Radio Stream
         env:
-          GH_TOKEN: ${{ github.token }}
+          STREAM_KEY: ${{ secrets.STREAM_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_START: ${{ github.event.inputs.target_start || '0' }}
         run: |
-          gh workflow run stream-247.yml --repo ${{ github.repository }} -f auto_continue=true
+          chmod +x stream_247.sh
+          ./stream_247.sh
