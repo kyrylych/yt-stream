@@ -8,7 +8,6 @@ on:
         required: false
         default: '0'
 
-# Дозволяємо workflow запускати наступну копію самого себе через gh workflow run
 permissions:
   contents: read
   actions: write
@@ -16,7 +15,6 @@ permissions:
 jobs:
   stream:
     runs-on: ubuntu-latest
-    # Ліміт 6 годин (360 хв) — стандарт для GitHub Actions, сесія триває 5.5 год (330 хв)
     timeout-minutes: 360
 
     steps:
@@ -30,7 +28,7 @@ jobs:
 
       - name: Run 24/7 Radio Stream
         env:
-          STREAM_KEY: ${{ secrets.STREAM_KEY }}
+          STREAM_KEY: ${{ secrets.STREAM_KEY_247 || secrets.YOUTUBE_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_START: ${{ github.event.inputs.target_start || '0' }}
         run: |
