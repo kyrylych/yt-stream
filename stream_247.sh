@@ -20,6 +20,7 @@ LEAD_TIME=180           # За скільки секунд до кінця ви�
 MAX_TRACKS=75           # Ліміт треків у монолітному WAV
 LARGE_SIZE_BYTES=$((15 * 1024 * 1024)) # Поріг великого файлу: 15 МБ
 
+STREAM_KEY=${STREAM_KEY:-""}
 TARGET_START=${TARGET_START:-0}
 
 # Прапорець, щоб уникнути подвійного запуску наступної сесії
@@ -38,6 +39,13 @@ cleanup_and_rescue() {
         gh workflow run stream-247.yml -R "$REPO" -f target_start="0" || true
     fi
 }
+
+# Миттєва перевірка наявності ключа трансляції до початку важких операцій
+if [ -z "$STREAM_KEY" ]; then
+    echo "[КРИТИЧНА ПОМИЛКА] Змінна STREAM_KEY порожня! Перевірте секрети STREAM_KEY_247 або YOUTUBE_KEY."
+    exit 1
+fi
+
 trap cleanup_and_rescue EXIT
 
 mkdir -p "$MUSIC_DIR" "$WAV_DIR"
@@ -81,7 +89,7 @@ done
 
 echo "Знайдено: джинглів=${#JINGLES[@]}, великих файлів (>15МБ)=${#LARGE_FILES[@]}, пісень=${#SONGS[@]}"
 
-# Безпечне перемішування масивів із кирилицею та пробілами (через нульовий роздільник)
+# Безпечне перемішування масивів із кирилицею та пробілами
 shuf_array() {
     local -n arr=$1
     if [ ${#arr[@]} -gt 1 ]; then
@@ -134,7 +142,7 @@ while [ ${#QUEUE[@]} -lt "$MAX_TRACKS" ] && [ ${#SONGS[@]} -gt 0 ]; do
     fi
 done
 
-# ================= 4. НОРМАЛІЗАЦІЯ ГУЧНОСТІ ТА ЗБІРКА МОНОЛІТНОГО WAV =================
+# ================= 4. ШВИДКЕ ВИРІВНЮВАННЯ ГУЧНОСТІ ТА ЗБІРКА МОНОЛІТНОГО WAV =================
 echo "=== 4. Конвертація та вирівнювання гучності (${#QUEUE[@]} треків) ==="
 > "$PLAYLIST_TXT"
 IDX=0
@@ -146,15 +154,15 @@ for track in "${QUEUE[@]}"; do
     fname_lower="${fname,,}"
 
     if [[ "$fname_lower" == *"джингл"* || "$fname_lower" == *"jingle"* || "$fname" == *"Джингл"* || "$fname" == *"ДЖИНГЛ"* ]]; then
-        # Джингл: вирівнювання гучності EBU R128 (-16 LUFS) без додаткової тиші в кінці
-        ffmpeg -y -v error -i "$track" -af "loudnorm=I=-16:TP=-1.5:LRA=11" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV" || {
+        # Джингл: швидке вирівнювання гучності dynaudnorm без додаткової тиші
+        ffmpeg -y -v error -i "$track" -af "dynaudnorm=p=0.9:s=5" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV" || {
             echo "Пропущено пошкоджений джингл: $track"
             rm -f "$OUT_WAV"
             continue
         }
     else
-        # Звичайний трек або наука: вирівнювання гучності EBU R128 + 1 сек тиші в кінці
-        ffmpeg -y -v error -i "$track" -af "loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=1" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV" || {
+        # Звичайний трек або наука: швидке вирівнювання dynaudnorm + 1 сек тиші в кінці
+        ffmpeg -y -v error -i "$track" -af "dynaudnorm=p=0.9:s=5,apad=pad_dur=1" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV" || {
             echo "Пропущено пошкоджений файл: $track"
             rm -f "$OUT_WAV"
             continue
