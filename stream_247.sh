@@ -1,5 +1,6 @@
 #!/bin/bash
 set -u
+export LC_ALL=C.UTF-8
 
 # ================= НАЛАШТУВАННЯ =================
 REPO="kyrylych/yt-stream"
@@ -65,10 +66,11 @@ LARGE_FILES=()
 SONGS=()
 
 for f in "${ALL_FILES[@]}"; do
-    fname_lower=$(basename "$f" | tr '[:upper:]' '[:lower:]')
+    fname=$(basename "$f")
+    fname_lower="${fname,,}"
     fsize=$(stat -c%s "$f")
 
-    if [[ "$fname_lower" == *"джингл"* || "$fname_lower" == *"jingle"* ]]; then
+    if [[ "$fname_lower" == *"джингл"* || "$fname_lower" == *"jingle"* || "$fname" == *"Джингл"* || "$fname" == *"ДЖИНГЛ"* ]]; then
         JINGLES+=("$f")
     elif [ "$fsize" -gt "$LARGE_SIZE_BYTES" ]; then
         LARGE_FILES+=("$f")
@@ -79,11 +81,11 @@ done
 
 echo "Знайдено: джинглів=${#JINGLES[@]}, великих файлів (>15МБ)=${#LARGE_FILES[@]}, пісень=${#SONGS[@]}"
 
-# Безпечне перемішування масивів через нульовий роздільник (для кирилиці, пробілів та апострофів)
+# Безпечне перемішування масивів із кирилицею та пробілами (через нульовий роздільник)
 shuf_array() {
     local -n arr=$1
     if [ ${#arr[@]} -gt 1 ]; then
-        mapfile -d '' -t arr < <(printf "%s\0" "${arr[@]}" | shuf -z)
+        mapfile -d '' arr < <(printf "%s\0" "${arr[@]}" | shuf -z)
     fi
 }
 shuf_array JINGLES
@@ -92,7 +94,7 @@ shuf_array SONGS
 # Обираємо 1 великий файл за чергою (прив'язка до номера сесії, щоб не повторювалися поспіль)
 SELECTED_LARGE=""
 if [ ${#LARGE_FILES[@]} -gt 0 ]; then
-    mapfile -d '' -t LARGE_FILES < <(printf "%s\0" "${LARGE_FILES[@]}" | sort -z)
+    mapfile -d '' LARGE_FILES < <(printf "%s\0" "${LARGE_FILES[@]}" | sort -z)
     SLOT_INDEX=$(( ($(date +%s) / DURATION) % ${#LARGE_FILES[@]} ))
     SELECTED_LARGE="${LARGE_FILES[$SLOT_INDEX]}"
     echo "Обрано великий файл на цю сесію: $(basename "$SELECTED_LARGE")"
@@ -140,14 +142,23 @@ IDX=0
 for track in "${QUEUE[@]}"; do
     IDX=$((IDX + 1))
     OUT_WAV="$WAV_DIR/$(printf "%03d" $IDX).wav"
-    fname_lower=$(basename "$track" | tr '[:upper:]' '[:lower:]')
+    fname=$(basename "$track")
+    fname_lower="${fname,,}"
 
-    if [[ "$fname_lower" == *"джингл"* || "$fname_lower" == *"jingle"* ]]; then
+    if [[ "$fname_lower" == *"джингл"* || "$fname_lower" == *"jingle"* || "$fname" == *"Джингл"* || "$fname" == *"ДЖИНГЛ"* ]]; then
         # Джингл: вирівнювання гучності EBU R128 (-16 LUFS) без додаткової тиші в кінці
-        ffmpeg -y -v error -i "$track" -af "loudnorm=I=-16:TP=-1.5:LRA=11" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV"
+        ffmpeg -y -v error -i "$track" -af "loudnorm=I=-16:TP=-1.5:LRA=11" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV" || {
+            echo "Пропущено пошкоджений джингл: $track"
+            rm -f "$OUT_WAV"
+            continue
+        }
     else
         # Звичайний трек або наука: вирівнювання гучності EBU R128 + 1 сек тиші в кінці
-        ffmpeg -y -v error -i "$track" -af "loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=1" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV"
+        ffmpeg -y -v error -i "$track" -af "loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=1" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV" || {
+            echo "Пропущено пошкоджений файл: $track"
+            rm -f "$OUT_WAV"
+            continue
+        }
     fi
 
     if [ -f "$OUT_WAV" ]; then
@@ -155,8 +166,8 @@ for track in "${QUEUE[@]}"; do
     fi
 done
 
-echo "Збираємо монолітний WAV-блок (із підтримкою RF64 >4 ГБ)..."
-ffmpeg -y -v error -f concat -safe 0 -i "$PLAYLIST_TXT" -c copy -rf64 auto "$FINAL_WAV"
+echo "Збираємо монолітний WAV-блок (-rf64 auto)..."
+ffmpeg -y -v error -f concat -safe 0 -i "$PLAYLIST_TXT" -rf64 auto -c copy "$FINAL_WAV"
 
 # Очищаємо проміжні WAV для економії місця на диску раннера
 rm -rf "$WAV_DIR"
@@ -178,7 +189,7 @@ TRIGGER_DELAY=$((DURATION - LEAD_TIME))
     sleep "$TRIGGER_DELAY"
     echo "[ЕСТАФЕТА] Запускаємо підготовку наступної сесії (плановий старт: $NEXT_TARGET)..."
     if ! gh workflow run stream-247.yml -R "$REPO" -f target_start="$NEXT_TARGET"; then
-        echo "[ЕСТАФЕТА] Помилка API GitHub, повторна спроба через 10 сек..."
+        echo "[ЕСТАФЕТА] Повторна спроба запуску через 10 сек..."
         sleep 10
         gh workflow run stream-247.yml -R "$REPO" -f target_start="$NEXT_TARGET" || true
     fi
@@ -195,7 +206,7 @@ if [ -n "$YT_IP" ]; then
     echo "Резолвінг RTMP через IP: $YT_IP"
 else
     RTMP_URL="rtmp://a.rtmp.youtube.com/live2/$STREAM_KEY"
-    echo "Попередження: не вдалося отримати IP через ping за 3 сек, використовуємо домен."
+    echo "Попередження: не вдалося отримати IP через ping, використовуємо домен."
 fi
 
 FADE_START=$((DURATION - FADE_OUT_SEC))
