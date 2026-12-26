@@ -1,218 +1,222 @@
-#!/bin/sh
+#!/bin/bash
+set -u
 
-# Фіксуємо точний час старту всього скрипту для захисту від 6-годинного ліміту GitHub Actions
-SCRIPT_START_TS=$(date +%s)
+# ================= НАЛАШТУВАННЯ =================
+REPO="kyrylych/yt-stream"
+RELEASE_TAG="music-v1"
+ZIP_FILE="music.zip"
 
 MUSIC_DIR="./music"
-COVER="./cover.jpg"
-JINGLE_IN="./jingle_in.mp3"
+WORK_DIR="./work_audio"
+WAV_DIR="$WORK_DIR/wav"
+PLAYLIST_TXT="$WORK_DIR/playlist.txt"
+FINAL_WAV="$WORK_DIR/final_stream.wav"
+COVER_IMG="cover.jpg"
 
-# Налаштування релізу для завантаження музики
-GH_USER="kyrylych"
-GH_REPO="yt-stream"
-RELEASE_TAG="music-v1"
-ARCHIVE_NAME="music.zip"
+DURATION=19800          # Тривалість сесії: 5.5 годин (сек)
+FADE_OUT_SEC=5          # Плавне затухання наприкінці сесії (сек)
+LEAD_TIME=180           # За скільки секунд до кінця викликати наступну сесію (3 хв)
+MAX_TRACKS=75           # Ліміт треків у монолітному WAV (< 4 ГБ)
+LARGE_SIZE_BYTES=$((15 * 1024 * 1024)) # Поріг великого файлу: 15 МБ
 
-# Загальний ліміт роботи раннера: 5.5 годин (19800 сек) від моменту старту скрипту
-TOTAL_RUNNER_SEC="19800"
-FADE_LEN="5"
-MAX_SIZE_MB="15"
-LIMIT_BYTES=$((MAX_SIZE_MB * 1024 * 1024))
+TARGET_START=${TARGET_START:-0}
 
-if [ -z "$STREAM_KEY" ]; then
-  echo "ПОМИЛКА: Не передано STREAM_KEY_247!"
-  exit 1
-fi
+# Прапорець, щоб уникнути подвійного запуску наступної сесії
+NEXT_TRIGGERED=0
+RELAY_PID=""
 
-if [ ! -f "$COVER" ]; then
-  echo "ПОМИЛКА: Не знайдено обкладинку $COVER!"
-  exit 1
-fi
-
-WORK_DIR="/tmp/radio_247"
-rm -rf "$WORK_DIR"
-mkdir -p "$WORK_DIR/norm"
-
-SMALL_LIST="$WORK_DIR/small.txt"
-BIG_LIST="$WORK_DIR/big.txt"
-JINGLES_LIST="$WORK_DIR/jingles.txt"
-FINAL_PLAYLIST="$WORK_DIR/playlist.txt"
-BLOCK_AUDIO="$WORK_DIR/radio_block.wav"
-
-touch "$SMALL_LIST" "$BIG_LIST" "$JINGLES_LIST" "$FINAL_PLAYLIST"
-
-echo "0. Завантаження архіву музики з GitHub Releases..."
-mkdir -p "$MUSIC_DIR"
-RELEASE_URL="https://${GH_USER:+github.com}/${GH_USER}/${GH_REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_NAME}"
-
-if curl -fL -sS -o "$WORK_DIR/$ARCHIVE_NAME" "$RELEASE_URL"; then
-  unzip -q -o -j "$WORK_DIR/$ARCHIVE_NAME" -d "$MUSIC_DIR/"
-  rm -f "$WORK_DIR/$ARCHIVE_NAME"
-else
-  echo "ПОМИЛКА: Не вдалося завантажити архів із $RELEASE_URL"
-  exit 1
-fi
-
-echo "1. Сортування файлів із $MUSIC_DIR..."
-for f in "$MUSIC_DIR"/*.mp3 "$MUSIC_DIR"/*.MP3; do
-  [ -e "$f" ] || continue
-  BASENAME=$(basename "$f")
-  if echo "$BASENAME" | grep -qE "[Дд]жингл"; then
-    printf "%s\n" "$f" >> "$JINGLES_LIST"
-  elif [ "$(wc -c < "$f")" -gt "$LIMIT_BYTES" ]; then
-    printf "%s\n" "$f" >> "$BIG_LIST"
-  else
-    printf "%s\n" "$f" >> "$SMALL_LIST"
-  fi
-done
-
-if [ ! -s "$SMALL_LIST" ] && [ ! -s "$BIG_LIST" ]; then
-  echo "ПОМИЛКА: У теці $MUSIC_DIR не знайдено музичних MP3!"
-  exit 1
-fi
-
-# Чисте декодування в WAV 44100 Hz стерео БЕЗ async=1 (прибирає "булькання")
-IDX=0
-DISK_FULL_STOP=0
-
-add_normalized_track() {
-  [ "$DISK_FULL_STOP" -eq 1 ] && return
-  SRC_FILE="$1"
-  [ -f "$SRC_FILE" ] || return
-
-  # Перевірка вільного місця на диску (залишаємо буфер щонайменше 4.2 ГБ для склейки radio_block.wav)
-  AVAIL_KB=$(df -Pk "$WORK_DIR" | awk 'NR==2 {print $4}')
-  if [ -n "$AVAIL_KB" ] && [ "$AVAIL_KB" -lt 4400000 ]; then
-    echo "УВАГА: Вільного місця менше 4.2 ГБ. Зупиняємо додавання нових треків для безпечної збірки."
-    DISK_FULL_STOP=1
-    return
-  fi
-
-  IDX=$((IDX + 1))
-  OUT_FILE="$WORK_DIR/norm/track_${IDX}.wav"
-
-  # Додаємо 1 секунду тиші в кінці до всього, крім джинглів
-  if basename "$SRC_FILE" | grep -qiE "джингл|jingle"; then
-    AFILTER="anull"
-  else
-    AFILTER="apad=pad_dur=1"
-  fi
-
-  if ffmpeg -nostdin -y -v error -err_detect ignore_err -i "$SRC_FILE" \
-    -vn -af "$AFILTER" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_FILE"; then
-    printf "file '%s'\n" "$OUT_FILE" >> "$FINAL_PLAYLIST"
-  else
-    echo "Пропущено пошкоджений файл: $SRC_FILE"
-  fi
+# Аварійна функція: якщо скрипт впаде або ffmpeg перерветься раніше часу —
+# негайно запускаємо нову сесію без очікування
+cleanup_and_rescue() {
+    if [ -n "$RELAY_PID" ]; then
+        kill "$RELAY_PID" 2>/dev/null || true
+    fi
+    if [ "$NEXT_TRIGGERED" -eq 0 ]; then
+        NEXT_TRIGGERED=1
+        echo "[УВАГА] Дострокове завершення! Негайно запускаємо резервну сесію..."
+        gh workflow run stream-247.yml -R "$REPO" -f target_start="0" || true
+    fi
 }
+trap cleanup_and_rescue EXIT
 
-echo "2. Формування та нормалізація плейлиста..."
+mkdir -p "$MUSIC_DIR" "$WAV_DIR"
 
-if [ -f "$JINGLE_IN" ]; then
-  add_normalized_track "$JINGLE_IN"
-fi
-
-# Вибір великого файлу (>15 МБ) строго по черзі за 5.5-годинними слотами без повторів
-SELECTED_BIG_TRACK=""
-if [ -s "$BIG_LIST" ]; then
-  BIG_SORTED="$WORK_DIR/big_sorted.txt"
-  LC_ALL=C sort "$BIG_LIST" > "$BIG_SORTED"
-  BIG_COUNT=$(wc -l < "$BIG_SORTED")
-  if [ "$BIG_COUNT" -gt 0 ]; then
-    SLOT_NUM=$((SCRIPT_START_TS / TOTAL_RUNNER_SEC))
-    LINE_NUM=$(( (SLOT_NUM % BIG_COUNT) + 1 ))
-    SELECTED_BIG_TRACK=$(sed -n "${LINE_NUM}p" "$BIG_SORTED")
-    echo "Обрано великий файл за чергою ($LINE_NUM з $BIG_COUNT): $(basename "$SELECTED_BIG_TRACK")"
-  fi
-fi
-
-POOL_FILE="$WORK_DIR/pool.txt"
-if [ -s "$SMALL_LIST" ]; then
-  for i in 1 2 3 4 5 6 7; do
-    shuf "$SMALL_LIST" >> "$POOL_FILE"
-  done
+# ================= 1. ЗАВАНТАЖЕННЯ РЕПЕРТУАРУ =================
+echo "=== 1. Завантаження $ZIP_FILE з релізу $RELEASE_TAG ==="
+if gh release download "$RELEASE_TAG" -R "$REPO" -p "$ZIP_FILE" -D "$WORK_DIR" --clobber; then
+    echo "Розпаковуємо архів поверх $MUSIC_DIR..."
+    unzip -q -o -j "$WORK_DIR/$ZIP_FILE" -d "$MUSIC_DIR"
+    rm -f "$WORK_DIR/$ZIP_FILE"
 else
-  for i in 1 2 3 4 5 6 7; do
-    shuf "$BIG_LIST" >> "$POOL_FILE"
-  done
+    echo "Попередження: не вдалося завантажити $ZIP_FILE. Працюємо з наявними файлами в $MUSIC_DIR."
 fi
 
-BIG_POS=$(shuf -i 5-10 -n 1)
-BIG_ADDED=0
-COUNT=0
+# ================= 2. СОРТУВАННЯ ФАЙЛІВ =================
+echo "=== 2. Сканування та сортування аудіофайлів ==="
+mapfile -d '' ALL_FILES < <(find "$MUSIC_DIR" -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.ogg" -o -iname "*.flac" \) -print0)
 
-while IFS= read -r TRACK_PATH; do
-  [ "$DISK_FULL_STOP" -eq 1 ] && break
-  COUNT=$((COUNT + 1))
-  add_normalized_track "$TRACK_PATH"
-
-  if [ "$BIG_ADDED" -eq 0 ] && [ "$COUNT" -eq "$BIG_POS" ] && [ -n "$SELECTED_BIG_TRACK" ]; then
-    add_normalized_track "$SELECTED_BIG_TRACK"
-    BIG_ADDED=1
-  fi
-
-  if [ -s "$JINGLES_LIST" ] && [ $((COUNT % 7)) -eq 0 ]; then
-    RAND_JINGLE=$(shuf "$JINGLES_LIST" | head -n 1)
-    add_normalized_track "$RAND_JINGLE"
-  fi
-
-  # Збираємо до 75 треків (~5.5 годин), щоб уникнути повтору великого файлу в межах блоку
-  [ "$IDX" -ge 75 ] && break
-done < "$POOL_FILE"
-
-echo "3. Збірка єдиного монолітного WAV-файлу блоку (треків у блоці: $IDX)..."
-ffmpeg -nostdin -y -v error -f concat -safe 0 -i "$FINAL_PLAYLIST" -c copy "$BLOCK_AUDIO"
-
-# Видаляємо проміжні WAV та вихідні MP3 на раннері, оскільки монолітний WAV вже зібрано
-rm -rf "$WORK_DIR/norm" "$MUSIC_DIR"
-
-if [ ! -s "$BLOCK_AUDIO" ]; then
-  echo "ПОМИЛКА: Не вдалося зібрати фінальний аудіофайл блоку!"
-  exit 1
+if [ ${#ALL_FILES[@]} -eq 0 ]; then
+    echo "Помилка: у теці $MUSIC_DIR не знайдено аудіофайлів!"
+    exit 1
 fi
 
-PREP_SEC=$(( $(date +%s) - SCRIPT_START_TS ))
-echo "4. Підготовка зайняла ${PREP_SEC} сек. Запуск ефіру з автоперепідключенням (YouTube 24/7)..."
+JINGLES=()
+LARGE_FILES=()
+SONGS=()
 
-YT_SUB="a.rtmp"
-YT_DOMAIN="youtube.com"
-YT_HOST="${YT_SUB}.${YT_DOMAIN}"
-END_TS=$((SCRIPT_START_TS + TOTAL_RUNNER_SEC))
+for f in "${ALL_FILES[@]}"; do
+    fname_lower=$(basename "$f" | tr '[:upper:]' '[:lower:]')
+    fsize=$(stat -c%s "$f")
 
-while true; do
-  NOW_TS=$(date +%s)
-  REMAINING=$((END_TS - NOW_TS))
-
-  if [ "$REMAINING" -le 15 ]; then
-    echo "Планове завершення 5.5-годинного блоку."
-    break
-  fi
-
-  FADE_AT=$((REMAINING - FADE_LEN))
-  [ "$FADE_AT" -lt 1 ] && FADE_AT=1
-
-  echo "[$(date '+%H:%M:%S')] Підключення до YouTube RTMP (залишилось ${REMAINING} сек)..."
-
-  # Легке відео (-r 5 -g 10 -b:v 400k) + якісне аудіо 192k без навантаження на CPU
-  ffmpeg -nostdin -hide_banner -loglevel warning -threads 2 \
-    -loop 1 -framerate 5 -i "$COVER" \
-    -re -stream_loop -1 -i "$BLOCK_AUDIO" \
-    -map 0:v -map 1:a \
-    -t "$REMAINING" \
-    -vf "scale=640:360,format=yuv420p" \
-    -af "afade=t=out:st=${FADE_AT}:d=${FADE_LEN}" \
-    -c:v libx264 -preset ultrafast -tune stillimage -r 5 -g 10 \
-    -b:v 400k -maxrate 400k -bufsize 800k \
-    -c:a aac -b:a 192k -ar 44100 \
-    -f flv "rtmp://${YT_HOST}/live2/${STREAM_KEY}"
-
-  EXIT_CODE=$?
-  NOW_TS=$(date +%s)
-  if [ "$NOW_TS" -ge "$((END_TS - 15))" ]; then
-    echo "Сесія успішно відпрацювала запланований час."
-    break
-  fi
-
-  echo "[$(date '+%H:%M:%S')] З'єднання розірвано (код $EXIT_CODE). Повторне підключення через 5 сек..."
-  sleep 5
+    if [[ "$fname_lower" == *"джингл"* || "$fname_lower" == *"jingle"* ]]; then
+        JINGLES+=("$f")
+    elif [ "$fsize" -gt "$LARGE_SIZE_BYTES" ]; then
+        LARGE_FILES+=("$f")
+    else
+        SONGS+=("$f")
+    fi
 done
+
+echo "Знайдено: джинглів=${#JINGLES[@]}, великих файлів (>15МБ)=${#LARGE_FILES[@]}, пісень=${#SONGS[@]}"
+
+# Перемішуємо масиви
+shuf_array() {
+    local -n arr=$1
+    if [ ${#arr[@]} -gt 1 ]; then
+        mapfile -t arr < <(printf "%s\n" "${arr[@]}" | shuf)
+    fi
+}
+shuf_array JINGLES
+shuf_array SONGS
+
+# Обираємо 1 великий файл за чергою (прив'язка до номера сесії, щоб не повторювалися поспіль)
+SELECTED_LARGE=""
+if [ ${#LARGE_FILES[@]} -gt 0 ]; then
+    mapfile -t LARGE_FILES < <(printf "%s\n" "${LARGE_FILES[@]}" | sort)
+    SLOT_INDEX=$(( ($(date +%s) / DURATION) % ${#LARGE_FILES[@]} ))
+    SELECTED_LARGE="${LARGE_FILES[$SLOT_INDEX]}"
+    echo "Обрано великий файл на цю сесію: $(basename "$SELECTED_LARGE")"
+fi
+
+# ================= 3. ФОРМУВАННЯ ПЛЕЙЛИСТА (ДО 75 ТРЕКІВ) =================
+QUEUE=()
+
+# Старт із джингла
+if [ ${#JINGLES[@]} -gt 0 ]; then
+    QUEUE+=("${JINGLES[0]}")
+fi
+
+SONG_IDX=0
+JINGLE_IDX=1
+LARGE_INSERTED=0
+
+while [ ${#QUEUE[@]} -lt "$MAX_TRACKS" ] && [ ${#SONGS[@]} -gt 0 ]; do
+    # Додаємо пісню (по колу, якщо пісень менше 75)
+    QUEUE+=("${SONGS[$((SONG_IDX % ${#SONGS[@]}))]}")
+    SONG_IDX=$((SONG_IDX + 1))
+
+    # Після 4-ї пісні вставляємо 1 великий файл (духовну науку / радіовиставу)
+    if [ "$SONG_IDX" -eq 4 ] && [ -n "$SELECTED_LARGE" ] && [ "$LARGE_INSERTED" -eq 0 ] && [ ${#QUEUE[@]} -lt "$MAX_TRACKS" ]; then
+        if [ ${#JINGLES[@]} -gt 0 ]; then
+            QUEUE+=("${JINGLES[$((JINGLE_IDX % ${#JINGLES[@]}))]}")
+            JINGLE_IDX=$((JINGLE_IDX + 1))
+        fi
+        QUEUE+=("$SELECTED_LARGE")
+        LARGE_INSERTED=1
+    fi
+
+    # Кожні 5 пісень вставляємо джингл
+    if [ $((SONG_IDX % 5)) -eq 0 ] && [ ${#JINGLES[@]} -gt 0 ] && [ ${#QUEUE[@]} -lt "$MAX_TRACKS" ]; then
+        QUEUE+=("${JINGLES[$((JINGLE_IDX % ${#JINGLES[@]}))]}")
+        JINGLE_IDX=$((JINGLE_IDX + 1))
+    fi
+done
+
+# ================= 4. НОРМАЛІЗАЦІЯ ГУЧНОСТІ ТА ЗБІРКА МОНОЛІТНОГО WAV =================
+echo "=== 4. Конвертація та вирівнювання гучності (${#QUEUE[@]} треків) ==="
+> "$PLAYLIST_TXT"
+IDX=0
+
+for track in "${QUEUE[@]}"; do
+    IDX=$((IDX + 1))
+    OUT_WAV="$WAV_DIR/$(printf "%03d" $IDX).wav"
+    fname_lower=$(basename "$track" | tr '[:upper:]' '[:lower:]')
+
+    if [[ "$fname_lower" == *"джингл"* || "$fname_lower" == *"jingle"* ]]; then
+        # Джингл: вирівнювання гучності EBU R128 (-16 LUFS) без додаткової тиші в кінці
+        ffmpeg -y -v error -i "$track" -af "loudnorm=I=-16:TP=-1.5:LRA=11" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV"
+    else
+        # Звичайний трек або наука: вирівнювання гучності EBU R128 + 1 сек тиші в кінці
+        ffmpeg -y -v error -i "$track" -af "loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=1" -ar 44100 -ac 2 -c:a pcm_s16le "$OUT_WAV"
+    fi
+
+    if [ -f "$OUT_WAV" ]; then
+        echo "file 'wav/$(printf "%03d" $IDX).wav'" >> "$PLAYLIST_TXT"
+    fi
+done
+
+echo "Збираємо монолітний WAV-блок..."
+ffmpeg -y -v error -f concat -safe 0 -i "$PLAYLIST_TXT" -c copy "$FINAL_WAV"
+
+# Очищаємо проміжні WAV для економії місця на диску раннера
+rm -rf "$WAV_DIR"
+
+# ================= 5. СИНХРОНІЗАЦІЯ ЕСТАФЕТИ =================
+NOW=$(date +%s)
+if [ "$TARGET_START" -gt "$NOW" ]; then
+    WAIT_SEC=$((TARGET_START - NOW))
+    echo "=== Підготовка завершена. Очікуємо стик із попередньою сесією: ${WAIT_SEC} сек ==="
+    sleep "$WAIT_SEC"
+fi
+
+# ================= 6. ЗАПУСК НАСТУПНОЇ СЕСІЇ З ВИПЕРЕДЖЕННЯМ =================
+ACTUAL_START=$(date +%s)
+NEXT_TARGET=$((ACTUAL_START + DURATION + 1))
+TRIGGER_DELAY=$((DURATION - LEAD_TIME))
+
+(
+    sleep "$TRIGGER_DELAY"
+    echo "[ЕСТАФЕТА] Запускаємо підготовку наступної сесії (плановий старт: $NEXT_TARGET)..."
+    gh workflow run stream-247.yml -R "$REPO" -f target_start="$NEXT_TARGET"
+) &
+RELAY_PID=$!
+
+# Позначаємо, що штатний таймер естафети вже заведено
+NEXT_TRIGGERED=1
+
+# ================= 7. ОТРИМАННЯ IP YOUTUBE ТА ТРАНСЛЯЦІЯ =================
+YT_IP=$(ping -c 1 a.rtmp.youtube.com | grep -oE '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}' | head -n 1)
+if [ -n "$YT_IP" ]; then
+    RTMP_URL="rtmp://$YT_IP/live2/$STREAM_KEY"
+    echo "Резолвінг RTMP через IP: $YT_IP"
+else
+    RTMP_URL="rtmp://a.rtmp.youtube.com/live2/$STREAM_KEY"
+    echo "Попередження: не вдалося отримати IP через ping, використовуємо домен."
+fi
+
+FADE_START=$((DURATION - FADE_OUT_SEC))
+echo "=== 7. Старт ефіру на $DURATION сек (затухання на ${FADE_START}-й сек) ==="
+
+ffmpeg -re \
+    -loop 1 -framerate 2 -i "$COVER_IMG" \
+    -stream_loop -1 -i "$FINAL_WAV" \
+    -t "$DURATION" \
+    -af "afade=t=out:st=${FADE_START}:d=${FADE_OUT_SEC}" \
+    -c:v libx264 -preset ultrafast -tune stillimage -pix_fmt yuv420p -g 4 -b:v 400k \
+    -c:a aac -b:a 192k -ar 44100 \
+    -f flv "$RTMP_URL"
+
+FFMPEG_EXIT=$?
+echo "=== Трансляцію завершено з кодом: $FFMPEG_EXIT ==="
+
+# Якщо ffmpeg обірвався раніше ніж за LEAD_TIME до кінця — вбиваємо таймер і запускаємо заміну одразу
+ELAPSED=$(( $(date +%s) - ACTUAL_START ))
+if [ "$ELAPSED" -lt "$TRIGGER_DELAY" ]; then
+    echo "[АВАРІЯ] Ефір тривав лише ${ELAPSED} сек (менше запланованого). Негайний перезапуск!"
+    kill "$RELAY_PID" 2>/dev/null || true
+    gh workflow run stream-247.yml -R "$REPO" -f target_start="0" || true
+fi
+
+# Знімаємо аварійний trap перед штатним виходом
+trap - EXIT
+exit 0
