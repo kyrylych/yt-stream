@@ -16,7 +16,7 @@ COVER_IMG="cover.jpg"
 DURATION=19800          # Тривалість сесії: 5.5 годин (сек)
 FADE_OUT_SEC=5          # Плавне затухання наприкінці сесії (сек)
 LEAD_TIME=180           # За скільки секунд до кінця викликати наступну сесію (3 хв)
-MAX_TRACKS=75           # Ліміт треків у монолітному WAV (< 4 ГБ)
+MAX_TRACKS=75           # Ліміт треків у монолітному WAV
 LARGE_SIZE_BYTES=$((15 * 1024 * 1024)) # Поріг великого файлу: 15 МБ
 
 TARGET_START=${TARGET_START:-0}
@@ -79,11 +79,11 @@ done
 
 echo "Знайдено: джинглів=${#JINGLES[@]}, великих файлів (>15МБ)=${#LARGE_FILES[@]}, пісень=${#SONGS[@]}"
 
-# Перемішуємо масиви
+# Безпечне перемішування масивів через нульовий роздільник (для кирилиці, пробілів та апострофів)
 shuf_array() {
     local -n arr=$1
     if [ ${#arr[@]} -gt 1 ]; then
-        mapfile -t arr < <(printf "%s\n" "${arr[@]}" | shuf)
+        mapfile -d '' -t arr < <(printf "%s\0" "${arr[@]}" | shuf -z)
     fi
 }
 shuf_array JINGLES
@@ -92,7 +92,7 @@ shuf_array SONGS
 # Обираємо 1 великий файл за чергою (прив'язка до номера сесії, щоб не повторювалися поспіль)
 SELECTED_LARGE=""
 if [ ${#LARGE_FILES[@]} -gt 0 ]; then
-    mapfile -t LARGE_FILES < <(printf "%s\n" "${LARGE_FILES[@]}" | sort)
+    mapfile -d '' -t LARGE_FILES < <(printf "%s\0" "${LARGE_FILES[@]}" | sort -z)
     SLOT_INDEX=$(( ($(date +%s) / DURATION) % ${#LARGE_FILES[@]} ))
     SELECTED_LARGE="${LARGE_FILES[$SLOT_INDEX]}"
     echo "Обрано великий файл на цю сесію: $(basename "$SELECTED_LARGE")"
@@ -155,8 +155,8 @@ for track in "${QUEUE[@]}"; do
     fi
 done
 
-echo "Збираємо монолітний WAV-блок..."
-ffmpeg -y -v error -f concat -safe 0 -i "$PLAYLIST_TXT" -c copy "$FINAL_WAV"
+echo "Збираємо монолітний WAV-блок (із підтримкою RF64 >4 ГБ)..."
+ffmpeg -y -v error -f concat -safe 0 -i "$PLAYLIST_TXT" -c copy -rf64 auto "$FINAL_WAV"
 
 # Очищаємо проміжні WAV для економії місця на диску раннера
 rm -rf "$WAV_DIR"
@@ -177,7 +177,11 @@ TRIGGER_DELAY=$((DURATION - LEAD_TIME))
 (
     sleep "$TRIGGER_DELAY"
     echo "[ЕСТАФЕТА] Запускаємо підготовку наступної сесії (плановий старт: $NEXT_TARGET)..."
-    gh workflow run stream-247.yml -R "$REPO" -f target_start="$NEXT_TARGET"
+    if ! gh workflow run stream-247.yml -R "$REPO" -f target_start="$NEXT_TARGET"; then
+        echo "[ЕСТАФЕТА] Помилка API GitHub, повторна спроба через 10 сек..."
+        sleep 10
+        gh workflow run stream-247.yml -R "$REPO" -f target_start="$NEXT_TARGET" || true
+    fi
 ) &
 RELAY_PID=$!
 
@@ -185,13 +189,13 @@ RELAY_PID=$!
 NEXT_TRIGGERED=1
 
 # ================= 7. ОТРИМАННЯ IP YOUTUBE ТА ТРАНСЛЯЦІЯ =================
-YT_IP=$(ping -c 1 a.rtmp.youtube.com | grep -oE '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}' | head -n 1)
+YT_IP=$(ping -c 1 -W 3 a.rtmp.youtube.com | grep -oE '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}' | head -n 1)
 if [ -n "$YT_IP" ]; then
     RTMP_URL="rtmp://$YT_IP/live2/$STREAM_KEY"
     echo "Резолвінг RTMP через IP: $YT_IP"
 else
     RTMP_URL="rtmp://a.rtmp.youtube.com/live2/$STREAM_KEY"
-    echo "Попередження: не вдалося отримати IP через ping, використовуємо домен."
+    echo "Попередження: не вдалося отримати IP через ping за 3 сек, використовуємо домен."
 fi
 
 FADE_START=$((DURATION - FADE_OUT_SEC))
