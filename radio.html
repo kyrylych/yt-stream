@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Медіапростір Effata — Радіо наживо</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 4px;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: transparent;
+      box-sizing: border-box;
+    }
+
+    /* Планка плеєра на всю ширину з мінімальною висотою */
+    .html5-radio-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      max-width: 100%;
+      height: 50px;
+      background-color: #f1f3f4;
+      border-radius: 25px;
+      padding: 0 16px;
+      box-sizing: border-box;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.08);
+      user-select: none;
+    }
+
+    .play-btn {
+      width: 34px;
+      height: 34px;
+      border: none;
+      background: transparent;
+      border-radius: 50%;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      color: #202124;
+      transition: background-color 0.2s;
+      flex-shrink: 0;
+    }
+
+    .play-btn:hover {
+      background-color: rgba(0,0,0,0.08);
+    }
+
+    .play-btn:disabled {
+      opacity: 0.4;
+      cursor: wait;
+    }
+
+    .station-info {
+      flex-grow: 1;
+      margin: 0 12px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .station-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: #202124;
+      display: block;
+    }
+
+    .station-status {
+      font-size: 11px;
+      color: #5f6368;
+      display: block;
+    }
+
+    .live-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      background-color: #d93025;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+
+    .volume-control {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .vol-icon {
+      color: #5f6368;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    input[type="range"].vol-slider {
+      width: 75px;
+      accent-color: #202124;
+      cursor: pointer;
+      height: 4px;
+    }
+
+    /* Прихований плеєр YouTube */
+    .hidden-yt-box {
+      position: fixed;
+      width: 200px;
+      height: 200px;
+      left: -9999px;
+      top: -9999px;
+      opacity: 0.01;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="html5-radio-bar">
+    <button id="radio-play-btn" class="play-btn" title="Відтворити / Пауза" disabled>
+      <svg id="icon-play" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M8 5v14l11-7z"/>
+      </svg>
+      <svg id="icon-pause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" style="display:none;">
+        <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
+      </svg>
+    </button>
+
+    <div class="station-info">
+      <span class="station-title">Медіапростір Effata</span>
+      <span id="radio-status" class="station-status">Завантаження плеєра...</span>
+    </div>
+
+    <div class="volume-control">
+      <span id="mute-btn" class="vol-icon" title="Вимкнути / увімкнути звук">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/>
+        </svg>
+      </span>
+      <input type="range" id="vol-slider" class="vol-slider" min="0" max="100" value="80">
+    </div>
+  </div>
+
+  <div class="hidden-yt-box">
+    <div id="yt-hidden-player"></div>
+  </div>
+
+  <script>
+    var player;
+    var isPlaying = false;
+    var playlistId = 'PLbmLnUlZKLeXvw1fzRZ2zV50oh33A71ty';
+
+    var tag = document.createElement('script');
+    tag.src = 'https://www.' + 'youtube' + '.com/iframe_api';
+    var firstScriptTag = document.getElementsByTagName('script')[0];
+    firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+    function onYouTubeIframeAPIReady() {
+      player = new YT.Player('yt-hidden-player', {
+        height: '200',
+        width: '200',
+        playerVars: {
+          listType: 'playlist',
+          list: playlistId,
+          autoplay: 0,
+          controls: 0,
+          rel: 0,
+          playsinline: 1
+        },
+        events: {
+          'onReady': onPlayerReady,
+          'onStateChange': onPlayerStateChange,
+          'onError': onPlayerError
+        }
+      });
+    }
+
+    function onPlayerReady(event) {
+      var btn = document.getElementById('radio-play-btn');
+      var status = document.getElementById('radio-status');
+      btn.disabled = false;
+      player.setVolume(80);
+      status.innerHTML = '<span class="live-dot"></span>Радіо наживо • Готово до ефіру';
+    }
+
+    function onPlayerStateChange(event) {
+      var iconPlay = document.getElementById('icon-play');
+      var iconPause = document.getElementById('icon-pause');
+      var status = document.getElementById('radio-status');
+
+      if (event.data == YT.PlayerState.PLAYING) {
+        isPlaying = true;
+        iconPlay.style.display = 'none';
+        iconPause.style.display = 'block';
+        status.innerHTML = '<span class="live-dot"></span>В ефірі • Медіапростір Effata';
+      } else if (event.data == YT.PlayerState.PAUSED || event.data == YT.PlayerState.ENDED) {
+        isPlaying = false;
+        iconPlay.style.display = 'block';
+        iconPause.style.display = 'none';
+        status.innerHTML = '<span class="live-dot"></span>Пауза';
+      } else if (event.data == YT.PlayerState.BUFFERING) {
+        status.textContent = 'Підключення до ефіру...';
+      }
+    }
+
+    function onPlayerError(event) {
+      document.getElementById('radio-status').textContent = 'Помилка трансляції (код ' + event.data + ')';
+    }
+
+    document.getElementById('radio-play-btn').addEventListener('click', function() {
+      if (!player) return;
+      if (isPlaying) {
+        player.pauseVideo();
+      } else {
+        player.playVideo();
+      }
+    });
+
+    document.getElementById('vol-slider').addEventListener('input', function() {
+      if (!player) return;
+      player.unMute();
+      player.setVolume(this.value);
+    });
+
+    document.getElementById('mute-btn').addEventListener('click', function() {
+      if (!player) return;
+      if (player.isMuted()) {
+        player.unMute();
+        document.getElementById('vol-slider').value = player.getVolume();
+      } else {
+        player.mute();
+        document.getElementById('vol-slider').value = 0;
+      }
+    });
+  </script>
+
+</body>
+</html>
